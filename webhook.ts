@@ -62,7 +62,7 @@ function buildMessageUrl(request: ClaimRequest) {
 }
 
 function escapeMarkdown(value: string) {
-    return value.replace(/([\\`*_{}[\\]()#+.!|>~-])/g, "\\$1");
+    return value.replace(/([\\`*_{}[\]()#+.!|>~-])/g, "\\$1");
 }
 
 function buildGiftTypeField(giftType: string | null): WebhookField | null {

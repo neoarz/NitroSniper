@@ -10,7 +10,7 @@ import { Logger } from "@utils/Logger";
 import definePlugin from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { findByPropsLazy } from "@webpack";
-import { UserStore } from "@webpack/common";
+import { ChannelStore, UserStore } from "@webpack/common";
 
 import { resolveGiftType } from "./giftCode";
 import { settings } from "./settings";
@@ -25,16 +25,6 @@ const GiftActions = findByPropsLazy("redeemGiftCode");
 let startTime = 0;
 let claiming = false;
 const claimQueue: ClaimRequest[] = [];
-
-function resetState() {
-    startTime = Date.now();
-    claimQueue.length = 0;
-    claiming = false;
-}
-
-function toError(error: unknown) {
-    return error instanceof Error ? error : new Error(String(error));
-}
 
 function isOwnMessage(message: Message) {
     return message.author?.id === UserStore.getCurrentUser()?.id;
@@ -68,7 +58,7 @@ function createClaimRequest(message: Message): ClaimRequest | null {
             ? `https://cdn.discordapp.com/avatars/${authorId}/${authorAvatar}.png?size=128`
             : undefined,
         channelId: message.channel_id,
-        guildId: message.guild_id,
+        guildId: ChannelStore.getChannel(message.channel_id)?.guild_id,
         messageId: message.id
     };
 }
@@ -95,7 +85,7 @@ function handleClaimSuccess(request: ClaimRequest, giftType: Promise<string | nu
     continueQueue();
 }
 
-function handleClaimFailure(request: ClaimRequest, error: Error, giftType: Promise<string | null>) {
+function handleClaimFailure(request: ClaimRequest, error: unknown, giftType: Promise<string | null>) {
     logger.error(`Failed to redeem code: ${request.code}`, error);
     void giftType.then(type => notifyClaim("failed", request, type));
     continueQueue();
@@ -112,11 +102,10 @@ function processQueue() {
         ? resolveGiftType(request.code)
         : Promise.resolve(null);
 
-    GiftActions.redeemGiftCode({
-        code: request.code,
-        onRedeemed: () => handleClaimSuccess(request, giftType),
-        onError: (error: unknown) => handleClaimFailure(request, toError(error), giftType)
-    });
+    GiftActions.redeemGiftCode({ code: request.code }).then(
+        () => handleClaimSuccess(request, giftType),
+        (error: unknown) => handleClaimFailure(request, error, giftType)
+    );
 }
 
 export default definePlugin({
@@ -131,12 +120,16 @@ export default definePlugin({
     settings,
 
     start() {
-        resetState();
+        startTime = Date.now();
+    },
+
+    stop() {
+        claimQueue.length = 0;
     },
 
     flux: {
-        MESSAGE_CREATE({ message }: { message: Message; }) {
-            if (!message.content || shouldSkipMessage(message) || isMessageOlderThanStart(message)) return;
+        MESSAGE_CREATE({ message, optimistic }: { message: Message; optimistic: boolean; }) {
+            if (optimistic || !message.content || shouldSkipMessage(message) || isMessageOlderThanStart(message)) return;
 
             const request = createClaimRequest(message);
             if (!request) return;
